@@ -1,0 +1,36 @@
+name: Publish Instagram Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      reel_id:
+        description: "Reel ID from reels-manifest.json (e.g. hi-01-emergency-phone)"
+        required: true
+        type: choice
+        options:
+          - hi-01-emergency-phone
+          - hi-02-security-deposit
+          - hi-03-college-email
+          - hi-04-reverse-budget
+          - hi-05-family-diary
+          - hi-06-afternoon-slump
+          - hi-07-fake-sale
+          - hi-08-interview-calm
+      video_url:
+        description: "Public HTTPS URL to the MP4 (e.g. from GitHub Release asset)"
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Publish Reel via Official Instagram Graph API
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python scripts/publish_ig.py "${{ inputs.reel_id }}" "${{ inputs.video_url }}"
