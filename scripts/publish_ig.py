@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import sys
 import time
 import urllib.parse
@@ -8,6 +9,13 @@ import urllib.request
 GRAPH_VERSION = os.environ.get("IG_GRAPH_VERSION", "v21.0")
 IG_USER_ID = os.environ.get("IG_USER_ID", "").strip()
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "").strip()
+EXPECTED_USERNAME = os.environ.get("EXPECTED_USERNAME", "everise.in").strip().lstrip("@").lower()
+RELEASE_BASE = os.environ.get(
+    "RELEASE_BASE_URL",
+    "https://github.com/prachichincholkar2004-cell/insta-reels-publisher/releases/download/v1.0",
+).rstrip("/")
+LOG_PATH = pathlib.Path("published-log.json")
+MANIFEST_PATH = pathlib.Path("reels-manifest.json")
 
 
 def api_post(path: str, params: dict) -> dict:
@@ -25,10 +33,31 @@ def api_get(path: str, params: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def publish_reel(video_url: str, caption: str, share_to_feed: bool = True) -> dict:
+def verify_account_guard() -> dict:
+    """Abort if the configured ID/token does not belong to the expected Instagram account."""
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
         raise SystemExit("Missing IG_USER_ID or IG_ACCESS_TOKEN environment variables.")
+    info = api_get(IG_USER_ID, {"fields": "id,username,name", "access_token": IG_ACCESS_TOKEN})
+    actual_username = (info.get("username") or "").strip().lower()
+    print(f"Verified target account: id={info.get('id')} username=@{actual_username}")
+    if EXPECTED_USERNAME and actual_username != EXPECTED_USERNAME:
+        raise SystemExit(
+            f"ACCOUNT GUARD BLOCKED: expected @{EXPECTED_USERNAME}, got @{actual_username}. Refusing to post."
+        )
+    return info
 
+
+def load_log() -> dict:
+    if LOG_PATH.exists():
+        return json.loads(LOG_PATH.read_text(encoding="utf-8"))
+    return {"published": {}, "queue": []}
+
+
+def save_log(log: dict) -> None:
+    LOG_PATH.write_text(json.dumps(log, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def publish_reel(video_url: str, caption: str, share_to_feed: bool = True) -> dict:
     # 1. Create REELS media container
     print(f"Creating Reel container for: {video_url}")
     container = api_post(
@@ -65,24 +94,57 @@ def publish_reel(video_url: str, caption: str, share_to_feed: bool = True) -> di
         f"{IG_USER_ID}/media_publish",
         {"creation_id": creation_id, "access_token": IG_ACCESS_TOKEN},
     )
-    print(f"Published Reel successfully! Media ID: {result.get('id')}")
-    return result
+    media_id = result["id"]
+    meta = api_get(
+        media_id,
+        {"fields": "id,permalink,media_type,timestamp", "access_token": IG_ACCESS_TOKEN},
+    )
+    print(f"Published Reel successfully! Media ID: {media_id}")
+    print(f"Permalink: {meta.get('permalink', '')}")
+    return meta
 
 
 def main():
-    if len(sys.argv) < 2:
-        raise SystemExit("Usage: python scripts/publish_ig.py <reel-id> <public-mp4-url>")
-    reel_id = sys.argv[1]
-    video_url = sys.argv[2]
+    mode = sys.argv[1] if len(sys.argv) >= 2 else "next"
+    explicit_url = sys.argv[2] if len(sys.argv) >= 3 else ""
 
-    with open("reels-manifest.json", encoding="utf-8") as f:
-        manifest = json.load(f)
+    log = load_log()
+    published = log.setdefault("published", {})
+    queue = log.setdefault("queue", [])
+
+    if mode == "next":
+        remaining = [rid for rid in queue if rid not in published]
+        if not remaining:
+            print("Queue empty — all reels already published. Nothing to do.")
+            return
+        reel_id = remaining[0]
+        video_url = f"{RELEASE_BASE}/{reel_id}.mp4"
+    else:
+        reel_id = mode
+        if reel_id in published:
+            print(f"Duplicate guard: {reel_id} is already published ({published[reel_id].get('permalink', '')}). Skipping.")
+            return
+        video_url = explicit_url or f"{RELEASE_BASE}/{reel_id}.mp4"
+
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     item = next((x for x in manifest if x["id"] == reel_id), None)
     if not item:
         raise SystemExit(f"Reel ID not found in reels-manifest.json: {reel_id}")
 
+    # Strict account guard before creating any media container
+    verify_account_guard()
+
     full_caption = f"{item['caption']}\n\n{item['hashtags']}"
-    publish_reel(video_url, full_caption)
+    meta = publish_reel(video_url, full_caption)
+
+    published[reel_id] = {
+        "media_id": str(meta.get("id", "")),
+        "permalink": meta.get("permalink", ""),
+        "timestamp": meta.get("timestamp", ""),
+    }
+    log["queue"] = [rid for rid in queue if rid != reel_id]
+    save_log(log)
+    print(f"Updated {LOG_PATH} — remaining in queue: {len(log['queue'])}")
 
 
 if __name__ == "__main__":
