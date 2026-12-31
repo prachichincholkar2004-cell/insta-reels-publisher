@@ -118,13 +118,13 @@ def main():
             print("Queue empty — all reels already published. Nothing to do.")
             return
         reel_id = remaining[0]
-        video_url = f"{RELEASE_BASE}/{reel_id}.mp4"
+        video_url = ""
     else:
         reel_id = mode
         if reel_id in published:
             print(f"Duplicate guard: {reel_id} is already published ({published[reel_id].get('permalink', '')}). Skipping.")
             return
-        video_url = explicit_url or f"{RELEASE_BASE}/{reel_id}.mp4"
+        video_url = explicit_url
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     item = next((x for x in manifest if x["id"] == reel_id), None)
@@ -134,6 +134,8 @@ def main():
     # Strict account guard before creating any media container
     verify_account_guard()
 
+    if not video_url:
+        video_url = item.get("video_url") or f"{RELEASE_BASE}/{reel_id}.mp4"
     full_caption = f"{item['caption']}\n\n{item['hashtags']}"
     meta = publish_reel(video_url, full_caption)
 
